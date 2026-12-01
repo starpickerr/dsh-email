@@ -8,7 +8,7 @@ import { credential, schemas } from './remote.js'
 
 export const mailKey = credentialKey('alcor-email', 'accounts')
 
-const accountCalls = new Set(['mcp__email__get_cursors', 'mcp__email__fetch_messages', 'mcp__email__list_folders', 'mcp__email__test_connection'])
+const accountCalls = new Set(['mcp__email__get_cursors', 'mcp__email__fetch_messages', 'mcp__email__list_folders', 'mcp__email__test_connection', 'mcp__email__download_attachment', 'mcp__email__send_email'])
 function accountDenied(execution, record) {
   if (!accountCalls.has(execution.name)) return
   const args = execution.arguments
@@ -86,7 +86,7 @@ export default class MailConnection extends Service {
       const accounts = await this.current(input.expectedRevision)
       const existing = input.account.id && accounts.find(row => row.id === input.account.id)
       if (input.account.id && !existing) throw new Error('邮箱已移除，请刷新后重试。')
-      const next = { ...input.account, id: existing?.id ?? randomUUID(), password: input.account.password || existing?.password || '' }
+      const next = { ...existing, ...input.account, id: existing?.id ?? randomUUID(), password: input.account.password || existing?.password || '' }
       const value = credential.parse({ accounts: [...accounts.filter(row => row.id !== next.id), next] })
       const identity = row => [row.host.toLowerCase(), row.user.toLowerCase(), row.port, row.folder].join('|')
       if (new Set(value.accounts.map(identity)).size !== value.accounts.length) throw new Error('此邮箱与文件夹已添加。')
