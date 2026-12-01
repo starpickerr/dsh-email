@@ -6,6 +6,7 @@ import re
 
 from .hosts import normalize_imap_host
 from .service import EmailService
+from .outgoing import smtp_settings
 
 
 def take_environment():
@@ -23,7 +24,8 @@ class DshEmailService(EmailService):
         self.accounts = []
         identities = set()
         for row in accounts:
-            if not isinstance(row, dict) or set(row) != {'id', 'host', 'user', 'password', 'port', 'folder', 'enabled'}:
+            required = {'id', 'host', 'user', 'password', 'port', 'folder', 'enabled'}
+            if not isinstance(row, dict) or not required <= row.keys() or row.keys() - required - {'smtp_host', 'smtp_port', 'smtp_security'}:
                 raise ValueError('DSH 邮箱凭据无效。')
             if not isinstance(row['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', row['id']) or row['id'] in identities:
                 raise ValueError('DSH 邮箱 ID 无效。')
@@ -33,7 +35,7 @@ class DshEmailService(EmailService):
             if type(row['port']) is not int or not 1 <= row['port'] <= 65535 or type(row['enabled']) is not bool:
                 raise ValueError('DSH 邮箱连接参数无效。')
             identities.add(row['id'])
-            self.accounts.append({**row, 'host': normalize_imap_host(row['host'])})
+            self.accounts.append({**row, **smtp_settings(row), 'host': normalize_imap_host(row['host'])})
         super().__init__(db_path, **kwargs)
 
     @classmethod

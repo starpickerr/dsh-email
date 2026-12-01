@@ -32,16 +32,20 @@ DESCRIPTIONS = {
     "sync_files": "下载已选课程课件到配置目录。保留本地文件；支持 managed/courseware 布局、筛选和重复同步。",
     "list_accounts": "查询已配置邮箱及其账号 ID；不返回密码。",
     "list_sources": "查询已启用的邮件简报来源。",
-    "fetch_messages": "只读获取指定邮箱的邮件及建议游标；消费成功后才能提交游标，不自动标为已读。",
+    "fetch_messages": "只读获取指定邮箱的邮件、附件列表及建议游标。附件 ID 位于 items[].payload.attachments。",
+    "download_attachment": "下载所选邮箱中的一个附件，返回已保存的本地文件路径。attachment_id 取自 fetch_messages。",
+    "send_email": "从指定邮箱实际发送邮件。to 是收件人邮箱地址数组，subject 为主题，body 为纯文本正文。仅在用户要求发送时调用。",
 }
 
 TOOL_TITLES = {'list_accounts': '查询邮箱账号', 'list_sources': '查询邮件来源',
-               'fetch_messages': '获取邮件'}
+               'fetch_messages': '获取邮件', 'download_attachment': '下载邮件附件', 'send_email': '发送邮件'}
 
 
 def parameter_schema(name):
     if name in {"payload", "cursors"}:
         return {"type": "object"}
+    if name == "to":
+        return {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 100}
     if name in {"course_ids", "file_ids", "file_extensions"}:
         return {"type": ["array", "null"], "items": {"type": "string"}}
     if name in {"offset", "limit", "lookback_days"}:
@@ -71,6 +75,15 @@ ERROR_MESSAGES = {
     'permission_denied': '邮件资源访问或操作系统连接被拒绝。请核对账号的有效资源范围及系统网络权限；此回执不能证明 DSH 审批被拒绝。',
     'account_unavailable': '邮箱账号不存在或已移除。请刷新账号列表并使用实际账号 ID。',
     'invalid_config': '邮箱设置或查询参数无效。请检查账号 ID、启用状态、IMAP 设置及时间范围。',
+    'smtp_unconfigured': '所选邮箱尚未配置发信。请在邮箱插件设置中填写 SMTP 服务器、端口和加密方式。',
+    'invalid_message': '邮件地址、主题或正文无效。请提供有效的收件人、单行主题和纯文本正文。',
+    'smtp_auth_failed': 'SMTP 服务器拒绝登录。请检查发信服务是否开启，以及账号和客户端授权码。',
+    'smtp_connection_failed': '无法建立安全的 SMTP 连接。请检查服务器地址、端口、加密方式与网络。',
+    'smtp_rejected': 'SMTP 服务器拒绝发送请求。请检查发信权限、地址以及服务商的响应限制。',
+    'send_unknown': '提交邮件时连接中断，服务器是否已接收未知。请先核实结果，避免重复发送。',
+    'attachment_unavailable': '附件标识已失效或不属于当前邮箱。请重新获取该邮件的附件列表。',
+    'attachment_write_failed': '无法将附件保存到本地文件夹。请检查插件数据目录的权限及可用空间。',
+    'cancelled': '本次邮件操作已经取消。请按当前任务状态决定是否重新发起操作。',
     'query_failed': '邮件查询发生未分类错误，未返回完整结果。请检查插件状态与日志，不要推断为审批拒绝或更改授权码。',
 }
 
@@ -107,12 +120,16 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
     if not hosted_connector:
         data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     methods = json.loads(Path(__file__).with_name("methods.json").read_text())
+    if hosted_connector:
+        # Legacy Core only implements the original mailbox contract.
+        for name in ('download_attachment', 'send_email'):
+            methods.pop(name)
     dsh_accounts = None
     if dsh_credentials:
         from .dsh_credentials import DshEmailService
         dsh_accounts = DshEmailService.from_raw(data_dir / 'email.db', raw_credentials).accounts
         methods = {name: spec for name, spec in methods.items() if name in {
-            'list_accounts', 'list_sources', 'get_cursors', 'fetch_messages', 'test_connection', 'list_folders'}}
+            'list_accounts', 'list_sources', 'get_cursors', 'fetch_messages', 'test_connection', 'list_folders', 'download_attachment', 'send_email'}}
         methods['list_folders'] = {**methods['list_folders'], 'params': ['account_id']}
     server = Server("email", version=__version__)
 
@@ -139,7 +156,7 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
                 },
                 annotations=ToolAnnotations(
                     readOnlyHint=spec["read_only"],
-                    destructiveHint=not spec["read_only"],
+                    destructiveHint=not spec["read_only"] and name != "download_attachment",
                 ),
             )
             for name, spec in methods.items()
@@ -186,11 +203,11 @@ def create_server(data_dir, legacy_dir=None, user_id="local-default", *, hosted_
 
         def invoke():
             if dsh_credentials:
-                service = DshEmailService(data_dir / 'email.db', dsh_accounts, user_id=user_id, authorized_resources=resources)
+                service = DshEmailService(data_dir / 'email.db', dsh_accounts, user_id=user_id, authorized_resources=resources, cancel_event=cancel)
             else:
                 service = EmailService(data_dir / "email.db",
                     legacy_mailbox_path=legacy_dir / "mailbox.json" if legacy_dir else None,
-                    user_id=user_id, authorized_resources=resources)
+                    user_id=user_id, authorized_resources=resources, cancel_event=cancel)
             value = getattr(service, name)(**arguments)
             return {"value": value}
 

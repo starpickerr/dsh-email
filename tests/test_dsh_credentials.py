@@ -42,7 +42,7 @@ class DshMailTest(unittest.TestCase):
 
 
 class DshMailWireTest(unittest.IsolatedAsyncioTestCase):
-    async def test_readonly_tools_and_forged_writes_refused(self):
+    async def test_mail_tools_and_forged_management_writes_refused(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as data:
             params = StdioServerParameters(command=sys.executable,
@@ -52,8 +52,16 @@ class DshMailWireTest(unittest.IsolatedAsyncioTestCase):
                 async with ClientSession(read, write) as session:
                     await asyncio.wait_for(session.initialize(), 10)
                     inventory = await session.list_tools()
-                    self.assertEqual({t.name for t in inventory.tools}, {'list_accounts', 'list_sources', 'get_cursors', 'fetch_messages', 'test_connection', 'list_folders'})
-                    self.assertTrue(all(t.annotations.readOnlyHint for t in inventory.tools))
+                    self.assertEqual({t.name for t in inventory.tools}, {'list_accounts', 'list_sources', 'get_cursors', 'fetch_messages', 'test_connection', 'list_folders', 'download_attachment', 'send_email'})
+                    writes = {t.name for t in inventory.tools if not t.annotations.readOnlyHint}
+                    self.assertEqual(writes, {'download_attachment', 'send_email'})
+                    result = await session.call_tool('send_email', {'account_id': 'synthetic', 'to': ['test@example.test'],
+                                                                   'subject': 'test', 'body': 'test'})
+                    self.assertTrue(result.isError)
+                    self.assertEqual(json.loads(result.content[0].text)['error_code'], 'smtp_unconfigured')
+                    result = await session.call_tool('download_attachment', {'account_id': 'synthetic', 'attachment_id': 'wrong'})
+                    self.assertTrue(result.isError)
+                    self.assertEqual(json.loads(result.content[0].text)['error_code'], 'attachment_unavailable')
                     self.assertNotIn(ACCOUNT['password'], inventory.model_dump_json())
                     result = await session.call_tool('list_sources', {})
                     self.assertEqual(result.structuredContent['value'][0]['mailbox_id'], 'synthetic')

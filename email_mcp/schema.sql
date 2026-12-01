@@ -22,3 +22,9 @@ CREATE TABLE IF NOT EXISTS email_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS email_smtp (
+    account_id TEXT PRIMARY KEY,
+    smtp_host TEXT NOT NULL,
+    smtp_port INTEGER NOT NULL,
+    smtp_security TEXT NOT NULL
+);
