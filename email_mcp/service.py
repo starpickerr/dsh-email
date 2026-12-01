@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import threading
+import tempfile
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -22,6 +23,8 @@ from typing import Callable, Optional
 from .hosts import normalize_imap_host
 from .imap import EmailSource, _selectable_folders, mailbox_key
 from .schema import ensure_schema
+from .outgoing import smtp_settings, submit
+from .imap import EmailError
 
 PASSWORD_MASK = "********"
 _FIELDS = ("host", "user", "password", "port", "folder")
@@ -60,6 +63,7 @@ def public_mailbox(settings: dict) -> dict:
         "user": cfg["user"],
         "port": cfg["port"],
         "folder": cfg["folder"],
+        **smtp_settings(cfg),
         "password_set": bool(cfg["password"]),
         "password_masked": PASSWORD_MASK if cfg["password"] else "",
         "id": cfg.get("id", ""),
@@ -83,10 +87,11 @@ class EmailService:
         legacy_mailbox_path: str | os.PathLike | None = None,
         opener: Optional[Callable[[], object]] = None,
         lookback_days: int = 2,
-        authorized_resources=None, user_id=None, credentials=None,
+        authorized_resources=None, user_id=None, credentials=None, cancel_event=None,
     ):
         self.authorized_resources, self.user_id = authorized_resources, user_id
         self._credentials = credentials
+        self._cancel_event = cancel_event
         self.db_path = Path(db_path)
         self._opener = opener
         self._lookback_days = lookback_days
@@ -169,14 +174,17 @@ class EmailService:
 
     def _load_accounts(self, db=None) -> list[dict]:
         def read(conn):
-            rows = conn.execute("SELECT * FROM email_accounts ORDER BY position, created_at").fetchall()
+            rows = conn.execute("SELECT a.*, s.smtp_host, s.smtp_port, s.smtp_security FROM email_accounts a "
+                                "LEFT JOIN email_smtp s ON a.id=s.account_id ORDER BY position, created_at").fetchall()
             if not rows and not self._initialized(conn):
                 cfg = _environment_mailbox()
                 if any(cfg[key] for key in ("host", "user", "password")):
                     return [{"id": "environment", "enabled": True, **cfg}]
                 return []
             return [{"id": r["id"], "enabled": bool(r["enabled"]), "host": r["host"], "user": r["user"],
-                     "password": r["password"], "port": r["port"], "folder": r["folder"]} for r in rows]
+                     "password": r["password"], "port": r["port"], "folder": r["folder"],
+                     **({key: r[key] for key in ("smtp_host", "smtp_port", "smtp_security")} if r["smtp_host"] else {})}
+                    for r in rows]
         if db is not None:
             return read(db)
         with self._connect() as conn:
@@ -261,6 +269,7 @@ class EmailService:
         if isinstance(port, bool) or not str(port).isdigit() or not 1 <= int(port) <= 65535:
             raise ValueError("SSL 端口必须是 1 至 65535 的整数")
         settings["port"] = int(port)
+        settings.update(smtp_settings({**(existing or {}), **payload}))
         return settings
 
     def save_account(self, payload: dict) -> dict:
@@ -293,6 +302,11 @@ class EmailService:
                     else:
                         position = db.execute("SELECT COALESCE(MAX(position),-1)+1 FROM email_accounts").fetchone()[0]
                         self._insert(db, saved, position)
+                if saved["smtp_host"]:
+                    db.execute("INSERT OR REPLACE INTO email_smtp(account_id,smtp_host,smtp_port,smtp_security) VALUES(?,?,?,?)",
+                               (account_id, saved["smtp_host"], saved["smtp_port"], saved["smtp_security"]))
+                else:
+                    db.execute("DELETE FROM email_smtp WHERE account_id=?", (account_id,))
                 self._mark_initialized(db)
                 if self._credentials is not None:
                     db.commit()
@@ -311,6 +325,7 @@ class EmailService:
                 db.execute('BEGIN IMMEDIATE')
             rows = self._load_accounts(db)
             existing = self._selected({"id": account_id}, rows)
+            db.execute("DELETE FROM email_smtp WHERE account_id=?", (existing["id"],))
             db.execute("DELETE FROM email_accounts WHERE id=?", (existing["id"],))
             self._mark_initialized(db)
             if self._credentials is not None:
@@ -385,6 +400,41 @@ class EmailService:
             db.execute("DELETE FROM email_cursors WHERE source_account_id=?", (source_id,))
         return {"reset": True, "account_id": account_id}
 
+    def _enabled_account(self, account_id):
+        row = self._account(account_id)
+        if not row["enabled"]:
+            raise ValueError("邮箱未启用")
+        return row
+
+    def download_attachment(self, account_id: str, attachment_id: str) -> dict:
+        row = self._enabled_account(account_id)
+        filename, data = self._source(row).attachment(attachment_id)
+        if self._cancel_event and self._cancel_event.is_set():
+            raise EmailError("附件下载已取消", code="cancelled")
+        root = self.db_path.parent / "attachments"
+        try:
+            root.mkdir(mode=0o700, exist_ok=True)
+            if root.resolve() != self.db_path.parent.resolve() / "attachments":
+                raise OSError("attachment directory redirected")
+            directory = Path(tempfile.mkdtemp(dir=root))
+            path = directory / filename
+            try:
+                with path.open("xb") as output:
+                    output.write(data)
+            except BaseException:
+                path.unlink(missing_ok=True)
+                directory.rmdir()
+                raise
+        except OSError:
+            raise EmailError("附件保存失败，请检查数据目录的权限和空间", code="attachment_write_failed") from None
+        return {"path": str(path.resolve()), "size": len(data), "filename": filename}
+
+    def send_email(self, account_id: str, to: list[str], subject: str, body: str) -> dict:
+        row = self._enabled_account(account_id)
+        if self.authorized_resources is not None and {"kind": "user", "id": self.user_id} not in self.authorized_resources:
+            raise PermissionError("发送邮件需要账号所有者权限")
+        return submit(row, to, subject, body, self._cancel_event)
+
     # ----- fetch -------------------------------------------------------
     def fetch_messages(
         self,
@@ -395,9 +445,7 @@ class EmailService:
         refresh_existing_content: bool = False,
         lookback_days: int | None = None,
     ) -> dict:
-        row = self._account(account_id)
-        if not row["enabled"]:
-            raise ValueError("邮箱未启用")
+        row = self._enabled_account(account_id)
         if not public_mailbox(row)["configured"]:
             raise ValueError("邮箱设置不完整，请先配置 IMAP 地址、账号与授权码")
         if lookback_days is not None and (

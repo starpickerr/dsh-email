@@ -22,6 +22,11 @@ function MailAccount({ account, revision, writable, busy, connected, onSave, onC
   // Another mailbox's save must not discard an unfinished edit or silently refresh its revision.
   useEffect(() => { if (!edited) { setDraft({ ...account, password: '' }); setExpectedRevision(revision) } }, [account, revision, edited])
   const set = (key, value) => { setEdited(true); setDraft(previous => ({ ...previous, [key]: value })) }
+  function setSecurity(value) {
+    setEdited(true)
+    setDraft(previous => ({ ...previous, smtp_security: value,
+      smtp_port: [undefined, 465, 587].includes(previous.smtp_port) ? (value === 'tls' ? 465 : 587) : previous.smtp_port }))
+  }
   const disabled = busy || !writable
   return <section hidden={!active} className="alcor-source-account alcor-mail-connection" data-mail-account={account.id || 'new'} aria-label={account.id ? `邮箱：${account.user}` : '添加邮箱'}>
     <header className="alcor-mail-editor-heading"><h3>{account.id ? account.user : '添加邮箱'}</h3>{account.id && <span className="alcor-mail-state" data-state={checkState}>{!account.enabled ? '已停用' : checkLabel(checkState)}</span>}</header>
@@ -30,10 +35,15 @@ function MailAccount({ account, revision, writable, busy, connected, onSave, onC
       <Field label="邮箱授权码"><Input required={!account.id} type="password" autoComplete="new-password" maxLength={4096} disabled={disabled} placeholder={account.id ? '********' : ''} aria-description={account.id ? '授权码已保存，留空保留，输入新授权码以替换。' : undefined} value={draft.password} onChange={event => set('password', event.target.value)} /></Field>
       <div className="alcor-source-grid"><Field label="IMAP 服务器"><Input required maxLength={253} placeholder="imap.example.com" disabled={disabled} value={draft.host} onChange={event => set('host', event.target.value)} /></Field><Field label="SSL 端口"><Input required type="number" min={1} max={65535} disabled={disabled} value={draft.port} onChange={event => set('port', Number(event.target.value))} /></Field></div>
       <Field label="邮件文件夹"><Input required maxLength={512} disabled={disabled} value={draft.folder} onChange={event => set('folder', event.target.value)} /></Field>
+      <Field label="SMTP 发信服务器（选填）"><Input maxLength={253} placeholder="smtp.example.com" disabled={disabled} value={draft.smtp_host ?? ''} onChange={event => set('smtp_host', event.target.value.trim())} /></Field>
+      {draft.smtp_host && <div className="alcor-source-grid">
+        <Field label="SMTP 加密方式"><select disabled={disabled} value={draft.smtp_security ?? 'tls'} onChange={event => setSecurity(event.target.value)}><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select></Field>
+        <Field label="SMTP 端口"><Input required type="number" min={1} max={65535} disabled={disabled} value={draft.smtp_port ?? 465} onChange={event => set('smtp_port', Number(event.target.value))} /></Field>
+      </div>}
       {!account.id && <Checkbox label="保存后启用邮箱" checked={draft.enabled} disabled={disabled} onChange={value => set('enabled', value)} />}
       <div className="alcor-actions"><Button type="submit" variant="primary" disabled={disabled || !edited}>保存邮箱</Button>{account.id ? <><Button type="button" variant="ghost" disabled={busy} onClick={onRemove}>移除邮箱</Button>{edited && <Button type="button" variant="ghost" disabled={busy} onClick={reset}>撤销修改</Button>}</> : onCancel && <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>取消添加</Button>}</div>
     </form>
-    <div className="alcor-mail-test">{account.id && <Button variant="outline" disabled={disabled || edited} onClick={onToggle}>{account.enabled ? '停用邮箱' : '开启邮箱'}</Button>}<Button variant="outline" disabled={busy || !connected || !account.id || !account.enabled || edited} aria-busy={checkState === 'checking'} onClick={onCheck}>{checkState === 'checking' ? '正在测试…' : '测试连接'}</Button></div>
+    <div className="alcor-mail-test">{account.id && <Button variant="outline" disabled={disabled || edited} onClick={onToggle}>{account.enabled ? '停用邮箱' : '开启邮箱'}</Button>}<Button variant="outline" disabled={busy || !connected || !account.id || !account.enabled || edited} aria-busy={checkState === 'checking'} title="验证 IMAP 登录与文件夹读取" onClick={onCheck}>{checkState === 'checking' ? '正在测试…' : '测试连接'}</Button></div>
   </section>
 }
 
@@ -51,7 +61,7 @@ function Settings({ api, view }) {
   async function load() { const next = await unwrap(api.state({})); setState(next); setSelected(current => current === 'new' || next.accounts.some(row => row.id === current) ? current : next.accounts[0]?.id ?? 'new'); return next }
   async function run(work) { setBusy(true); setError(''); setNotice(''); try { return await work() } catch (failure) { setError(failure.message) } finally { setBusy(false) } }
   useEffect(() => { if (view !== 'summary') void run(load) }, [api, view])
-  if (view === 'summary') return '连接 IMAP 邮箱，供对话和简报按授权读取。'
+  if (view === 'summary') return '在对话中读取邮件、下载附件，并通过已配置的 SMTP 邮箱发信。'
   const save = (account, expectedRevision) => run(async () => { const next = await unwrap(api.save({ account, expectedRevision })); setState(next); setAdding(false); setSelected(account.id ?? next.accounts.find(row => row.user === account.user && row.host === account.host && row.folder === account.folder)?.id ?? next.accounts[0]?.id); setNotice('已保存'); return next })
   const props = { revision: state?.revision, writable: state?.writable, busy, connected: state?.connected, onSave: save }
   const checkState = row => !row.enabled ? 'disabled' : checks[row.id]?.revision === state?.revision ? checks[row.id].status : 'unchecked'

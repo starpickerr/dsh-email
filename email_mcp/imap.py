@@ -12,7 +12,7 @@ import re
 import ssl as ssl_module
 from html import unescape
 from datetime import date, datetime, timedelta, timezone
-from email import message_from_bytes
+from email import message_from_bytes, policy
 from email.header import decode_header, make_header
 from email.utils import parseaddr, parsedate_to_datetime
 from typing import Callable, Dict, List, Optional
@@ -210,10 +210,35 @@ def _list_id(msg) -> str:
     return raw
 
 
-def _body(msg) -> str:
+def _parts(msg):
+    # Treat a named multipart or attached message as one file, including its descendants.
+    if (msg.get_filename() or msg.get_content_disposition() == "attachment"
+            or (msg.get("Content-ID") and msg.get_content_maintype() not in ("multipart", "text"))):
+        yield True, msg
+    elif msg.is_multipart():
+        for child in msg.get_payload():
+            yield from _parts(child)
+    else:
+        yield False, msg
+
+
+def _attachment_name(part, index):
+    name = _decode_header(part.get_filename()) or f"attachment-{index}"
+    name = re.sub(r'[<>:"|?*\x00-\x1f\x7f]', "_", re.split(r"[/\\]", name)[-1]).strip(" .")
+    name = name.encode("utf-8", "replace")[:200].decode("utf-8", "ignore").rstrip(" .")
+    if not name or re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?", name, re.I):
+        name = f"attachment-{index}"
+    return name
+
+
+def _attachment_version(uidvalidity, raw):
+    return "v" + uidvalidity if uidvalidity else "h" + hashlib.sha256(raw).hexdigest()
+
+
+def _body(parts) -> str:
     plain, html = [], []
-    for part in msg.walk():
-        if part.get_content_maintype() != "text" or part.get_content_disposition() == "attachment":
+    for attachment, part in parts:
+        if attachment or part.get_content_maintype() != "text":
             continue
         raw = part.get_payload(decode=True)
         if not isinstance(raw, bytes):
@@ -240,7 +265,14 @@ def parse_rfc822(
     source_id = message_id or f"imap-uid-{uidvalidity}-{uid}"
     list_unsub = bool(_header(msg, "List-Unsubscribe").strip())
     title = _header(msg, "Subject")
-    body = _body(msg)
+    parts = list(_parts(msg))
+    body = _body(parts)
+    attachments = []
+    version = _attachment_version(uidvalidity, raw)
+    for index, (attachment, part) in enumerate(parts):
+        if attachment:
+            attachments.append({"attachment_id": f"{account_id}:{version}:{uid}:{index}",
+                                "filename": _attachment_name(part, index), "content_type": part.get_content_type()})
     return FetchedItem(
         source="email",
         source_id=source_id,
@@ -251,7 +283,7 @@ def parse_rfc822(
         snippet=" ".join(body.split())[:500] or title,
         occurred_at=_occurred_at(_header(msg, "Date")),
         url=f"mid:{message_id.strip('<>')}" if message_id else "",
-        payload={"body": body, **({"list_unsubscribe": True} if list_unsub else {})},
+        payload={"body": body, **({"attachments": attachments} if attachments else {}), **({"list_unsubscribe": True} if list_unsub else {})},
         sender_email=sender_email,
         list_id=_list_id(msg),
     )
@@ -427,6 +459,38 @@ class EmailSource:
                     "imap_uidvalidity": uidvalidity,
                 },
             )
+        finally:
+            try:
+                client.logout()
+            except Exception:
+                pass
+
+    def attachment(self, attachment_id: str):
+        match = re.fullmatch(r"(imap-[0-9a-f]{16}):(v[0-9]{1,10}|h[0-9a-f]{64}):([1-9][0-9]{0,9}):([0-9]{1,9})",
+                             attachment_id) if isinstance(attachment_id, str) else None
+        if not match or match[1] != self.account_id:
+            raise EmailError("附件不属于当前邮箱或标识无效", code="attachment_unavailable")
+        client = self._connect()
+        try:
+            accessible, reason = _select_folder(client, self._folder, self._password)
+            if not accessible:
+                raise EmailError(reason, code="folder_denied")
+            validity = _uidvalidity(client)
+            if validity and match[2] != "v" + validity:
+                raise EmailError("邮箱已变化，请重新获取附件列表", code="attachment_unavailable")
+            raw = self._fetch_message(client, match[3])
+            if raw and match[2] == _attachment_version(validity, raw):
+                for index, (attachment, part) in enumerate(_parts(message_from_bytes(raw))):
+                    if attachment and index == int(match[4]):
+                        data = part.get_payload(decode=True)
+                        if data is None and part.is_multipart():
+                            if part.get_content_type() == "message/rfc822":
+                                data = part.get_payload(0).as_bytes(policy=policy.SMTP)
+                            else:
+                                data = part.as_bytes(policy=policy.SMTP)
+                        if isinstance(data, bytes):
+                            return _attachment_name(part, index), data
+            raise EmailError("附件已失效，请重新获取邮件", code="attachment_unavailable")
         finally:
             try:
                 client.logout()

@@ -67,5 +67,21 @@
     "params": [
       "account_id"
     ]
+  },
+  "download_attachment": {
+    "read_only": false,
+    "params": [
+      "account_id",
+      "attachment_id"
+    ]
+  },
+  "send_email": {
+    "read_only": false,
+    "params": [
+      "account_id",
+      "to",
+      "subject",
+      "body"
+    ]
   }
 }

@@ -3,7 +3,10 @@ import { z } from 'zod'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 
 const line = size => z.string().trim().min(1).max(size).regex(/^[^\r\n\0]+$/)
-export const account = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/), host: line(253).regex(/^[A-Za-z0-9.:_-]+$/), user: line(320), password: z.string().min(1).max(4096).regex(/^[^\r\n\0]+$/), port: z.number().int().min(1).max(65535), folder: line(512), enabled: z.boolean() }).strict()
+const mailHost = line(253).regex(/^[A-Za-z0-9.:_-]+$/)
+const port = z.number().int().min(1).max(65535)
+export const account = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/), host: mailHost, user: line(320), password: z.string().min(1).max(4096).regex(/^[^\r\n\0]+$/), port, smtp_host: z.union([mailHost, z.literal('')]).optional(),
+  smtp_port: port.optional(), smtp_security: z.enum(['tls', 'starttls']).optional(), folder: line(512), enabled: z.boolean() }).strict()
 export const credential = z.object({ accounts: z.array(account).min(1).max(20) }).strict().refine(value => new Set(value.accounts.map(row => row.id)).size === value.accounts.length)
 const revision = z.number().int().nonnegative()
 const publicAccount = account.omit({ password: true })
