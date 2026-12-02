@@ -27,7 +27,7 @@ jobs:
           path: dsh-email
       - uses: actions/checkout@v7
         with:
-          repository: starpickerr/Alcor
+          repository: starpickerr/dsh-alcor-secretary
           ref: f95c4d6e43b3c3142eca9fa4b40ea361861b0d47
           path: Alcor
           persist-credentials: false
