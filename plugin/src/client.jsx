@@ -94,6 +94,6 @@ export async function apply(ctx) {
   try {
     ctx.effect(() => { const element = document.createElement('style'); element.textContent = style + connectionStyle + mailStyle + noticeStyle; document.head.append(element); return () => element.remove() })
     await ctx.remote.$mount(remote)
-    ctx.inject(['remote.alcorMail'], inner => inner.slots.inject('plugins.bundle.config', () => inner.slots.register({ name: 'plugins.bundle.config', key: '@alcor/mail', inject: () => ({ api: inner.remote.alcorMail }) }, withModeView(inner,'@alcor/mail',Settings))))
+    ctx.inject(['remote.alcorMail'], inner => inner.slots.inject('plugins.bundle.config', () => inner.slots.register({ name: 'plugins.bundle.config', key: '@starpickerr/dsh-email', inject: () => ({ api: inner.remote.alcorMail }) }, withModeView(inner,'@alcor/mail',Settings))))
   } catch (failure) { console.error('邮件插件界面加载失败：', failure); throw failure }
 }
