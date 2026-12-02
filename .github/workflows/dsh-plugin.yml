@@ -54,7 +54,10 @@ jobs:
         shell: bash
       - name: Package the native plugin
         working-directory: dsh-email/plugin
-        run: npm pack
+        run: |
+          npm run pack:public
+          npm run pack:platform
+          npm run test:pack
       - uses: actions/upload-artifact@v7
         with:
           name: dsh-plugin-${{ matrix.platform }}
