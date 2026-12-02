@@ -1,5 +1,5 @@
-import {modeConfig,guardSource} from '../../../Alcor/packages/alcor-plugin-info/src/host-policy.js'
-import { registerBundledSkills } from '../../../Alcor/packages/alcor-organizer/src/skills.js'
+import {modeConfig,guardSource} from '../../../dsh-alcor-secretary/packages/dsh-alcor-plugin-information/src/host-policy.js'
+import { registerBundledSkills } from '../../../dsh-alcor-secretary/packages/dsh-alcor-organizer/src/skills.js'
 import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -9,7 +9,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import MailConnection from './connection.js'
 import { remote, schemas } from './remote.js'
-import { initializeProfile } from '../../../Alcor/packages/alcor-organizer/src/profile-migration.js'
+import { initializeProfile } from '../../../dsh-alcor-secretary/packages/dsh-alcor-organizer/src/profile-migration.js'
 
 class MailRemote extends TypertRemoteService {
   static inject = ['typert', 'alcorMailConnection']
