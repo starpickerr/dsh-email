@@ -18,3 +18,5 @@ npm run pack:platform
 ```
 
 仓库中的构建清单设为 private；只发布上述命令输出的归档，不从源码目录直接发布。维护者在 Apple Silicon 与 Windows x64 分别构建平台包，在 npm 公开发布两个精确版本的平台包后，再发布一份通用插件包。离线测试可用 `npm run pack:local -- /absolute/output` 生成带服务的单平台归档（不可发布）。
+
+0.3.2 只调整 DSH 宿主兼容性。构建清单的 runtimeVersion 精确复用已发布的 0.3.1 服务，两个平台的运行组件不重复发布。变更服务时应更新该版本并重新验收平台包。

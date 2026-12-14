@@ -8,13 +8,15 @@ const directory = import.meta.dirname
 const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
 const destination = resolve(process.argv[2] ?? directory)
 // Resolving the platform packages before their first publication would break the build's npm ci.
+const runtimeVersion = manifest.runtimeVersion ?? manifest.version
+delete manifest.runtimeVersion
 delete manifest.private
 delete manifest.scripts
 delete manifest.devDependencies
 manifest.files = manifest.files.filter(entry => entry !== 'server')
 manifest.publishConfig = { access: 'public' }
 manifest.optionalDependencies = Object.fromEntries(
-  ['darwin-arm64', 'win32-x64'].map(target => [`${manifest.name}-${target}`, manifest.version]),
+  ['darwin-arm64', 'win32-x64'].map(target => [`${manifest.name}-${target}`, runtimeVersion]),
 )
 const stage = await mkdtemp(join(tmpdir(), 'dsh-public-plugin-'))
 try {

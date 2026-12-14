@@ -1,6 +1,7 @@
 {
   "name": "@starpickerr/dsh-email",
-  "version": "0.3.1",
+  "version": "0.3.2",
+  "runtimeVersion": "0.3.1",
   "description": "邮件连接，使用 DSH 原生凭据",
   "type": "module",
   "license": "MIT",
@@ -87,7 +88,7 @@
   },
   "engines": {
     "node": ">=24.9.0",
-    "dsh": "0.2.2-rc.5"
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.1 || 0.3.0-rc.2"
   },
   "repository": {
     "type": "git",

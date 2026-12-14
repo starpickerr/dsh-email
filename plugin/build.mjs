@@ -65,7 +65,7 @@ try {
   if (mode !== 'platform') await import('./build-client.mjs')
   if (mode) {
     const packed = {
-      name: `${manifest.name}-${target}`, version: manifest.version,
+      name: `${manifest.name}-${target}`, version: manifest.runtimeVersion ?? manifest.version,
       os: [process.platform], cpu: [process.arch], license: manifest.license,
       repository: manifest.repository, publishConfig: { access: 'public' },
     }
